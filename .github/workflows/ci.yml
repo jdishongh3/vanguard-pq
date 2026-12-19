@@ -1,0 +1,62 @@
+name: Vanguard-PQ CI (Rust PQC Core + PyQt6 Linux GUI)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Zero-Dep Rust PQC + Headless PyQt6 Linux GUI Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust and Clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Verify zero external crates in native/vanguard-pq-core/Cargo.toml
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          with open("native/vanguard-pq-core/Cargo.toml", "rb") as f:
+              data = tomllib.load(f)
+          deps = data.get("dependencies", {})
+          assert len(deps) == 0, f"Expected 0 Rust crates, got {deps}"
+          print("Zero-dependency Rust cryptographic core verified.")
+          PY
+
+      - name: Rust Clippy strict check & release unit tests
+        working-directory: native/vanguard-pq-core
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --release -- --nocapture
+          cargo build --release
+          ls -lh target/release/libvanguard_pq.so
+
+      - name: Install headless Qt6 system libs and Python dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          python3 -m pip install --upgrade pip
+          python3 -m pip install PyQt6 cryptography
+
+      - name: Run full end-to-end test suite (Rust FFI + Linux Auditor + PyQt6 Offscreen GUI)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: .
+        run: |
+          python3 -m unittest discover -s tests -v
+          ./bin/vanguard-pq self-audit
+          ./bin/vanguard-pq exercise
+          ./bin/vanguard-pq bench
+          ./bin/vanguard-pq export --format cbom --out /tmp/cbom.json
+          ./bin/vanguard-pq export --format sarif --out /tmp/findings.sarif.json
+          ls -lh /tmp/cbom.json /tmp/findings.sarif.json

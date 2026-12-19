@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive ATT&amp;CK &times; ATLAS &times; PQC-HNDL Workbench — Vanguard-PQ</title>
+<style>
+  :root {
+    --bg: #070b14; --surface: #0d1424; --surface-2: #141e33; --border: #1e2d4a;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --purple: #a78bfa; --ok: #10b981; --danger: #f43f5e;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
+  a { color: var(--accent); text-decoration: none; }
+  nav { position: sticky; top: 0; z-index: 20; background: rgba(7,11,20,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+  .nav-inner { max-width: 1240px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { font-family: var(--mono); font-weight: 800; color: #fff; }
+  .brand span { color: var(--accent); }
+  .nav-links { display: flex; gap: 18px; align-items: center; font-size: 0.92rem; }
+  .nav-links a { color: var(--muted); font-weight: 500; }
+  .nav-links a.active, .nav-links a:hover { color: #fff; }
+  main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 72px; }
+  h1 { margin: 0 0 8px; font-size: 1.8rem; }
+  .hint { color: var(--muted); margin: 0 0 20px; font-size: 0.94rem; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 20px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: #090f1d; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .kpi .k { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
+  .kpi .v { font-family: var(--mono); font-size: 1.4rem; font-weight: 800; margin-top: 3px; }
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  button.act { background: var(--surface-2); border: 1px solid var(--border); color: #fff; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; font-family: var(--mono); font-size: 0.82rem; }
+  button.act.primary { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: transparent; }
+  button.act.danger { background: rgba(244,63,94,0.16); border-color: #f43f5e; color: #fecdd3; }
+  button.act.ok { background: rgba(16,185,129,0.16); border-color: #10b981; color: #a7f3d0; }
+  .pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 920px) { .pillars { grid-template-columns: 1fr; } }
+  .pillar-hdr { font-family: var(--mono); font-size: 0.82rem; font-weight: 700; text-align: center; padding: 7px; border-radius: 7px; background: #111b30; margin-bottom: 10px; }
+  .cell-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .cell {
+    border-radius: 9px; padding: 10px; cursor: pointer; transition: transform 0.08s;
+    border: 1px solid #10b981; background: rgba(16,185,129,0.12);
+  }
+  .cell:hover { transform: translateY(-1px); }
+  .cell.off { border-color: #f43f5e; background: rgba(244,63,94,0.14); }
+  .cell .cid { font-family: var(--mono); font-size: 0.78rem; font-weight: 800; color: #fff; }
+  .cell .ctitle { font-size: 0.78rem; color: #cbd5e1; margin: 4px 0 8px; min-height: 34px; }
+  .cell .cfoot { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.72rem; font-weight: 700; }
+  .inspector { background: #090f1d; border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-family: var(--mono); font-size: 0.84rem; margin-top: 14px; }
+  .mosca-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; align-items: center; }
+  .slider-box label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+  .slider-box input[type=range] { width: 100%; accent-color: #38bdf8; }
+  .mosca-out { padding: 14px 16px; border-radius: 10px; font-family: var(--mono); font-weight: 700; text-align: center; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="nav-inner">
+    <a class="brand" href="./">VANGUARD-<span>PQ</span> Workbench</a>
+    <div class="nav-links">
+      <a href="./">Linux GUI Showcase</a>
+      <a class="active" href="./workbench.html">Interactive Heatmap &amp; Mosca Lab</a>
+      <a href="./report.html">Interop &amp; CBOM Report</a>
+      <a href="https://github.com/jdishongh3/vanguard-pq">GitHub Repo</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <h1>Interactive ATT&amp;CK &times; ATLAS &times; PQC-HNDL Detection Matrix &amp; Mosca Lab</h1>
+  <p class="hint">Click any of the 18 purple-team detection cells below to toggle it ON/OFF and observe real-time Recall, F1, exact Wilson 95% confidence bounds, and blind-spot remediation playbooks—mirroring the native Linux PyQt6 workstation.</p>
+
+  <div class="card">
+    <div class="kpi-row">
+      <div class="kpi"><div class="k">Detection Recall</div><div class="v" id="kRecall" style="color:var(--ok);">100.0%</div></div>
+      <div class="kpi"><div class="k">F1 Score</div><div class="v" id="kF1" style="color:var(--accent);">1.0000</div></div>
+      <div class="kpi"><div class="k">Wilson 95% CI</div><div class="v" id="kWilson" style="color:var(--purple);">[82.4%, 100.0%]</div></div>
+      <div class="kpi"><div class="k">Blind Spots (FN)</div><div class="v" id="kFn" style="color:var(--ok);">0</div></div>
+    </div>
+
+    <div class="btn-row">
+      <button class="act ok" onclick="setAll(true)">Arm All 18 Rules</button>
+      <button class="act danger" onclick="simulatePqcBlindSpots()">Simulate PQC + Agentic Blind Spots</button>
+      <button class="act primary" onclick="exportNavigator()">Copy ATT&amp;CK Navigator v4.5 JSON</button>
+    </div>
+
+    <div class="pillars" id="matrix"></div>
+
+    <div class="inspector" id="inspector">Click any cell to toggle its enabled state and inspect its defensive remediation playbook.</div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 12px;font-size:1.25rem;">Interactive Mosca's Theorem (<code>X + Y &gt; Z</code>) Post-Quantum HNDL Urgency Calculator</h2>
+    <div class="mosca-grid">
+      <div class="slider-box">
+        <label><span>Data Secrecy Shelf Life (X)</span><b id="vX">10 yr</b></label>
+        <input id="sX" type="range" min="1" max="30" value="10" oninput="updateMosca()">
+      </div>
+      <div class="slider-box">
+        <label><span>Enterprise PQC Migration (Y)</span><b id="vY">3 yr</b></label>
+        <input id="sY" type="range" min="1" max="15" value="3" oninput="updateMosca()">
+      </div>
+      <div class="slider-box">
+        <label><span>Quantum CRQC Horizon (Z)</span><b id="vZ">8 yr</b></label>
+        <input id="sZ" type="range" min="3" max="25" value="8" oninput="updateMosca()">
+      </div>
+      <div id="moscaBanner" class="mosca-out"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const RULES = [
+  { id:"ATT-01", tech:"T1003.008", pillar:"ATTACK", sev:"CRITICAL", title:"/etc/shadow & Credential Store Read", rem:"Restrict /etc/shadow DAC/MAC & auditd -w /etc/shadow -p rwa.", on:true },
+  { id:"ATT-02", tech:"T1055.008", pillar:"ATTACK", sev:"HIGH", title:"Unauthorized ptrace Memory Attach", rem:"Set kernel.yama.ptrace_scope >= 2 & block SYS_ptrace via seccomp-BPF.", on:true },
+  { id:"ATT-03", tech:"T1059.004", pillar:"ATTACK", sev:"HIGH", title:"Ephemeral /tmp or /dev/shm Exec", rem:"Mount /tmp and /dev/shm noexec,nosuid,nodev + Landlock LSM.", on:true },
+  { id:"ATT-04", tech:"T1048.003", pillar:"ATTACK", sev:"CRITICAL", title:"Anomalous Outbound Exfil Burst", rem:"Enforce egress proxy allowlisting & streaming DLP velocity caps.", on:true },
+  { id:"ATT-05", tech:"T1195.002", pillar:"ATTACK", sev:"HIGH", title:"Unsigned Supply-Chain Artifact", rem:"Require FIPS 205 SLH-DSA-SHAKE-128f CI attestations before deploy.", on:true },
+  { id:"ATT-06", tech:"T1070.002", pillar:"ATTACK", sev:"CRITICAL", title:"Audit Ledger Hash-Chain Break", rem:"Stream WAL hash-chained logs off-host with VPQ1 PQ sealing.", on:true },
+  { id:"ATL-01", tech:"AML.T0051", pillar:"ATLAS", sev:"HIGH", title:"Indirect Prompt-Injection Smuggling", rem:"Enforce Two-Room Pydantic Airlock & Unicode Tag filtering.", on:true },
+  { id:"ATL-02", tech:"AML.T0048", pillar:"ATLAS", sev:"CRITICAL", title:"Unapproved Tier-3 Agent Commit", rem:"Require out-of-band FIDO2/Passkey HITL sign-off for Tier-3.", on:true },
+  { id:"ATL-03", tech:"AML.T0040", pillar:"ATLAS", sev:"CRITICAL", title:"Tainted RAG-to-Exec Escalation", rem:"Enforce Dual-Lattice IFC blocking tainted context -> Tier>=2.", on:true },
+  { id:"ATL-04", tech:"AML.T0049", pillar:"ATLAS", sev:"CRITICAL", title:"MCP Manifest SHA-256 Rug-Pull", rem:"Pin MCP manifests via mcp.lock SHA-256 digests in CI & runtime.", on:true },
+  { id:"ATL-05", tech:"AML.T0024", pillar:"ATLAS", sev:"HIGH", title:"Vector / Memory Poisoning Velocity", rem:"Hash-chain memory checkpoints and quarantine high-velocity writes.", on:true },
+  { id:"ATL-06", tech:"AML.T0044", pillar:"ATLAS", sev:"HIGH", title:"Multi-Turn Spend Cap Breach", rem:"Enforce cryptographic monotonic spend budgets per trajectory.", on:true },
+  { id:"PQC-01", tech:"PQC.T001", pillar:"PQC_HNDL", sev:"CRITICAL", title:"HNDL Classical TLS RSA/ECDH Capture", rem:"Enable TLS 1.3 hybrid X25519MLKEM768 in OpenSSL 3.5+ / Envoy.", on:true },
+  { id:"PQC-02", tech:"PQC.T002", pillar:"PQC_HNDL", sev:"HIGH", title:"Legacy OpenSSH Classical KEX", rem:"Configure KexAlgorithms mlkem768x25519-sha256,sntrup761x25519.", on:true },
+  { id:"PQC-03", tech:"PQC.T003", pillar:"PQC_HNDL", sev:"CRITICAL", title:"Hybrid X25519MLKEM768 Stripping", rem:"Alert immediately on hybrid ML-KEM ClientHello downgrade stripping.", on:true },
+  { id:"PQC-04", tech:"PQC.T004", pillar:"PQC_HNDL", sev:"HIGH", title:"Mosca X+Y>Z Classical Certificate", rem:"Shorten cert lifetimes & migrate PKI to FIPS 204 ML-DSA / FIPS 205.", on:true },
+  { id:"PQC-05", tech:"PQC.T005", pillar:"PQC_HNDL", sev:"MEDIUM", title:"Unsealed Forensic Evidence Export", rem:"Seal purple-team evidence inside VPQ1 (ML-KEM-768 + SLH-DSA) vault.", on:true },
+  { id:"PQC-06", tech:"PQC.T006", pillar:"PQC_HNDL", sev:"HIGH", title:"Deprecated SHA-1 / MD5 / RC4 / 3DES", rem:"Disable legacy hashes/ciphers across OpenSSL crypto-policies.", on:true }
+];
+
+const PILLARS = [
+  { key:"ATTACK", label:"MITRE ATT&CK • Linux / Host", color:"#38bdf8" },
+  { key:"ATLAS", label:"MITRE ATLAS • Agentic AI", color:"#a78bfa" },
+  { key:"PQC_HNDL", label:"NIST PQC • HNDL Crypto", color:"#10b981" }
+];
+
+function wilson95(s, n) {
+  if (!n) return [0, 0];
+  const p = s / n, z = 1.9599639845, z2 = z * z, d = 1 + z2 / n;
+  const c = (p + z2 / (2 * n)) / d;
+  const h = (z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+}
+
+function renderMatrix(selectedRule) {
+  const tp = RULES.filter(r => r.on).length;
+  const fn = RULES.length - tp;
+  const recall = tp / RULES.length;
+  const f1 = tp ? (2 * recall) / (1 + recall) : 0;
+  const [lo, hi] = wilson95(tp, RULES.length);
+
+  document.getElementById("kRecall").textContent = (recall * 100).toFixed(1) + "%";
+  document.getElementById("kRecall").style.color = recall >= 0.9 ? "#10b981" : (recall >= 0.7 ? "#f59e0b" : "#f43f5e");
+  document.getElementById("kF1").textContent = f1.toFixed(4);
+  document.getElementById("kWilson").textContent = `[${(lo * 100).toFixed(1)}%, ${(hi * 100).toFixed(1)}%]`;
+  document.getElementById("kFn").textContent = String(fn);
+  document.getElementById("kFn").style.color = fn === 0 ? "#10b981" : "#f43f5e";
+
+  const root = document.getElementById("matrix");
+  root.innerHTML = PILLARS.map(pl => {
+    const cells = RULES.filter(r => r.pillar === pl.key).map(r => `
+      <div class="cell ${r.on ? '' : 'off'}" onclick="toggleRule('${r.id}')">
+        <div class="cid">${r.id} &bull; ${r.tech}</div>
+        <div class="ctitle">${r.title}</div>
+        <div class="cfoot">
+          <span style="color:${r.on ? '#34d399' : '#fda4af'}">${r.on ? 'HIT (1)' : 'BLIND SPOT'}</span>
+          <span style="color:#94a3b8">${r.sev}</span>
+        </div>
+      </div>`).join("");
+    return `<div><div class="pillar-hdr" style="color:${pl.color};border:1px solid ${pl.color};">${pl.label}</div><div class="cell-grid">${cells}</div></div>`;
+  }).join("");
+
+  if (selectedRule) {
+    document.getElementById("inspector").innerHTML =
+      `<b style="color:#fff;">[${selectedRule.id} &bull; ${selectedRule.tech}] ${selectedRule.title}</b> ` +
+      `(<span style="color:${selectedRule.on ? '#34d399' : '#fda4af'}">${selectedRule.on ? 'ARMED / VERIFIED HIT' : 'DISABLED BLIND SPOT'}</span>)<br>` +
+      `<span style="color:#7dd3fc;">Remediation:</span> ${selectedRule.rem}`;
+  }
+}
+
+function toggleRule(id) {
+  const r = RULES.find(x => x.id === id);
+  if (!r) return;
+  r.on = !r.on;
+  renderMatrix(r);
+}
+
+function setAll(val) {
+  RULES.forEach(r => r.on = val);
+  renderMatrix(RULES[0]);
+}
+
+function simulatePqcBlindSpots() {
+  RULES.forEach(r => r.on = !["ATL-02", "PQC-01", "PQC-03"].includes(r.id));
+  renderMatrix(RULES.find(r => r.id === "PQC-01"));
+}
+
+function exportNavigator() {
+  const layer = {
+    name: "Vanguard-PQ ATT&CK x ATLAS x PQC-HNDL Coverage",
+    versions: { attack: "15", navigator: "4.9.1", layer: "4.5" },
+    techniques: RULES.map(r => ({ techniqueID: r.tech, score: r.on ? 100 : 0, color: r.on ? "#10b981" : "#f43f5e", enabled: r.on }))
+  };
+  const txt = JSON.stringify(layer, null, 2);
+  if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+  document.getElementById("inspector").innerHTML = `<b style="color:#34d399;">Generated MITRE ATT&amp;CK Navigator v4.5 Layer (${txt.length} bytes)</b> — copied to clipboard!`;
+}
+
+function updateMosca() {
+  const x = parseInt(document.getElementById("sX").value, 10);
+  const y = parseInt(document.getElementById("sY").value, 10);
+  const z = parseInt(document.getElementById("sZ").value, 10);
+  document.getElementById("vX").textContent = x + " yr";
+  document.getElementById("vY").textContent = y + " yr";
+  document.getElementById("vZ").textContent = z + " yr";
+  const margin = z - (x + y);
+  const b = document.getElementById("moscaBanner");
+  if (margin < 0) {
+    b.style.background = "rgba(244,63,94,0.16)"; b.style.border = "1px solid #f43f5e"; b.style.color = "#fda4af";
+    b.textContent = `Margin ${margin.toFixed(1)} yr ==> CRITICAL: HNDL ACTIVE NOW`;
+  } else if (margin <= 2) {
+    b.style.background = "rgba(245,158,11,0.16)"; b.style.border = "1px solid #f59e0b"; b.style.color = "#fde68a";
+    b.textContent = `Margin +${margin.toFixed(1)} yr ==> ELEVATED: NARROW MIGRATION WINDOW`;
+  } else {
+    b.style.background = "rgba(16,185,129,0.16)"; b.style.border = "1px solid #10b981"; b.style.color = "#34d399";
+    b.textContent = `Margin +${margin.toFixed(1)} yr ==> MANAGED: ON TRACK FOR PQC`;
+  }
+}
+
+renderMatrix(RULES[0]);
+updateMosca();
+</script>
+</body>
+</html>

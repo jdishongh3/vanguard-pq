@@ -1,0 +1,1 @@
+"""Vanguard-PQ GUI Package."""

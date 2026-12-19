@@ -1,0 +1,10 @@
+native/vanguard-pq-core/src/*.rs linguist-language=Rust
+vanguard_pq/**/*.py linguist-language=Python
+tests/*.py linguist-language=Python
+
+docs/** linguist-documentation
+packaging/** linguist-documentation
+*.md linguist-documentation
+*.yml linguist-documentation
+*.toml linguist-documentation
+LICENSE linguist-documentation

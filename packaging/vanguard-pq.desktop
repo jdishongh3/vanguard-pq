@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Vanguard-PQ
+GenericName=Post-Quantum Purple-Team Workstation
+Comment=Native Linux Post-Quantum Purple-Team GUI (FIPS 203 ML-KEM-768, FIPS 205 SLH-DSA, ATT&CK x ATLAS x PQC-HNDL Heatmap & CBOM)
+Exec=vanguard-pq gui
+Icon=vanguard-pq
+Terminal=false
+Categories=System;Security;Network;Utility;
+Keywords=purple-team;post-quantum;ml-kem;slh-dsa;cbom;mitre-attack;mitre-atlas;security;
+StartupNotify=true

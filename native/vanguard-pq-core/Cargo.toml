@@ -1,0 +1,20 @@
+[package]
+name = "vanguard-pq-core"
+version = "1.0.0"
+edition = "2021"
+authors = ["Jacob William Dishongh <jdishongh3@users.noreply.github.com>"]
+description = "Zero-dependency Rust NIST FIPS 203 ML-KEM-768, FIPS 205 SLH-DSA-SHAKE-128f, RFC 8439 ChaCha20-Poly1305, and high-throughput purple-team detection correlation engine."
+license = "MIT"
+
+# Strictly ZERO external crates!
+[dependencies]
+
+[lib]
+name = "vanguard_pq"
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = false

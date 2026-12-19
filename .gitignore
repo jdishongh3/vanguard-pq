@@ -1,0 +1,10 @@
+native/vanguard-pq-core/target/
+native/vanguard-pq-core/Cargo.lock
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+*.vpq
+.DS_Store

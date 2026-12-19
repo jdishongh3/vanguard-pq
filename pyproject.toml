@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vanguard-pq"
+version = "1.0.0"
+description = "Post-Quantum Purple-Team Command & Detection Engineering Workstation for Linux (Zero-Dep Rust FIPS 203 ML-KEM-768 + FIPS 205 SLH-DSA-SHAKE-128f + PyQt6 Native GUI)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Jacob William Dishongh" }]
+dependencies = [
+    "PyQt6>=6.5",
+    "cryptography>=41.0",
+]
+
+[project.scripts]
+vanguard-pq = "vanguard_pq.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["vanguard_pq*"]

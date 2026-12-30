@@ -122,8 +122,9 @@ pub fn wilson_95_ci(successes: usize, total: usize) -> (f64, f64) {
     if total == 0 {
         return (0.0, 0.0);
     }
+    let s = successes.min(total);
     let n = total as f64;
-    let p = (successes as f64) / n;
+    let p = (s as f64) / n;
     let z = 1.959963984540054;
     let z2 = z * z;
     let denom = 1.0 + z2 / n;
@@ -138,13 +139,32 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
     out
+}
+
+#[inline]
+fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
 /// Evaluate TSV telemetry stream against enabled rules (`enabled_mask` bits 0..17).
@@ -160,16 +180,17 @@ pub fn correlate_tsv(tsv: &str, enabled_mask: u32) -> String {
     let mut alerts_json: Vec<String> = Vec::new();
 
     for line in tsv.lines() {
-        let trimmed = line.trim();
+        let raw_line = line.trim_end_matches('\r');
+        let trimmed = raw_line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let mut parts = trimmed.split('\t');
-        let ts_ms: u64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let category = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-        let tag = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let mut parts = raw_line.splitn(7, '\t');
+        let ts_ms: u64 = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        let category = parts.next().unwrap_or("").trim();
+        let tag = parts.next().unwrap_or("").trim();
         let is_mal: bool = parts.next().unwrap_or("0").trim() == "1";
-        let val: i64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let val: i64 = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         let actor = parts.next().unwrap_or("unknown").trim();
         let msg = parts.next().unwrap_or("").trim();
 
@@ -183,7 +204,10 @@ pub fn correlate_tsv(tsv: &str, enabled_mask: u32) -> String {
             if (enabled_mask & (1u32 << rule.idx)) == 0 {
                 continue;
             }
-            if category == rule.category && tag.contains(rule.tag_pattern) && val >= rule.min_value {
+            if category.eq_ignore_ascii_case(rule.category)
+                && contains_ascii_icase(tag, rule.tag_pattern)
+                && val >= rule.min_value
+            {
                 hits[rule.idx] += 1;
                 matched_rule = Some(rule);
                 break;
@@ -217,14 +241,15 @@ pub fn correlate_tsv(tsv: &str, enabled_mask: u32) -> String {
     }
 
     let elapsed_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
-    let eps = if elapsed_us > 0.0 {
+    let eps = if elapsed_us > 0.0 && elapsed_us.is_finite() {
         (total_events as f64) / (elapsed_us / 1_000_000.0)
     } else {
         0.0
     };
 
-    let precision = if tp + fp > 0 { (tp as f64) / ((tp + fp) as f64) } else { 1.0 };
-    let recall = if tp + fn_count > 0 { (tp as f64) / ((tp + fn_count) as f64) } else { 1.0 };
+    // Fail-closed precision/recall: zero positive predictions -> 0.0 precision; zero malicious ground truth -> 0.0 recall.
+    let precision = if tp + fp > 0 { (tp as f64) / ((tp + fp) as f64) } else { 0.0 };
+    let recall = if tp + fn_count > 0 { (tp as f64) / ((tp + fn_count) as f64) } else { 0.0 };
     let f1 = if precision + recall > 0.0 { 2.0 * precision * recall / (precision + recall) } else { 0.0 };
     let (ci_lo, ci_hi) = wilson_95_ci(tp, total_malicious);
 
@@ -271,7 +296,7 @@ pub fn benchmark_correlator(event_count: usize) -> (f64, usize) {
     let t0 = Instant::now();
     let mut hits = 0usize;
     for i in 0..event_count {
-        let (cat, tag, val) = sample_tags[i % sample_tags.len()];
+        let (cat, tag, val) = std::hint::black_box(sample_tags[i % sample_tags.len()]);
         for rule in &RULES {
             if cat == rule.category && tag == rule.tag_pattern && val >= rule.min_value {
                 hits += 1;
@@ -279,6 +304,7 @@ pub fn benchmark_correlator(event_count: usize) -> (f64, usize) {
             }
         }
     }
+    let hits = std::hint::black_box(hits);
     let secs = t0.elapsed().as_secs_f64().max(1e-9);
     ((event_count as f64) / secs, hits)
 }

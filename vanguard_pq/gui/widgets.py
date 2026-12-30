@@ -154,7 +154,7 @@ class ThreatHeatmapWidget(QWidget):
         pad_x = 16.0
         pad_top = 42.0
         gap_col = 14.0
-        col_w = (w - 2 * pad_x - 2 * gap_col) / 3.0
+        col_w = max(40.0, (w - 2 * pad_x - 2 * gap_col) / 3.0)
 
         # Title bar + legend
         p.setPen(QColor("#f8fafc"))
@@ -190,8 +190,8 @@ class ThreatHeatmapWidget(QWidget):
             rows = 3
             cols_sub = 2
             gap_cell = 8.0
-            cell_w = (col_w - gap_cell) / cols_sub
-            cell_h = (avail_h - (rows - 1) * gap_cell) / rows
+            cell_w = max(20.0, (col_w - gap_cell) / cols_sub)
+            cell_h = max(20.0, (avail_h - (rows - 1) * gap_cell) / rows)
 
             for i, rule in enumerate(col_rules[:6]):
                 r_idx = i // cols_sub

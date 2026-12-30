@@ -10,46 +10,94 @@ const RC: [u64; 24] = [
     0x8000_0000_8000_8081, 0x8000_0000_0000_8080, 0x0000_0000_8000_0001, 0x8000_0000_8000_8008,
 ];
 
-const RHO: [u32; 25] = [
-    0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14,
-];
-
-const PI: [usize; 25] = [
-    0, 10, 20, 5, 15, 16, 1, 11, 21, 6, 7, 17, 2, 12, 22, 23, 8, 18, 3, 13, 14, 24, 9, 19, 4,
-];
-
 #[inline]
 pub fn keccak_f1600(st: &mut [u64; 25]) {
+    let [mut a0, mut a1, mut a2, mut a3, mut a4, mut a5, mut a6, mut a7, mut a8, mut a9, mut a10, mut a11, mut a12, mut a13, mut a14, mut a15, mut a16, mut a17, mut a18, mut a19, mut a20, mut a21, mut a22, mut a23, mut a24] =
+        *st;
+
     for &rc in &RC {
-        let mut c = [0u64; 5];
-        for x in 0..5 {
-            c[x] = st[x] ^ st[x + 5] ^ st[x + 10] ^ st[x + 15] ^ st[x + 20];
-        }
-        for x in 0..5 {
-            let d = c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1);
-            for y in 0..5 {
-                st[x + 5 * y] ^= d;
-            }
-        }
-        let mut b = [0u64; 25];
-        for i in 0..25 {
-            b[PI[i]] = st[i].rotate_left(RHO[i]);
-        }
-        for y in 0..5 {
-            let row = 5 * y;
-            let b0 = b[row];
-            let b1 = b[row + 1];
-            let b2 = b[row + 2];
-            let b3 = b[row + 3];
-            let b4 = b[row + 4];
-            st[row] = b0 ^ ((!b1) & b2);
-            st[row + 1] = b1 ^ ((!b2) & b3);
-            st[row + 2] = b2 ^ ((!b3) & b4);
-            st[row + 3] = b3 ^ ((!b4) & b0);
-            st[row + 4] = b4 ^ ((!b0) & b1);
-        }
-        st[0] ^= rc;
+        // Theta
+        let c0 = a0 ^ a5 ^ a10 ^ a15 ^ a20;
+        let c1 = a1 ^ a6 ^ a11 ^ a16 ^ a21;
+        let c2 = a2 ^ a7 ^ a12 ^ a17 ^ a22;
+        let c3 = a3 ^ a8 ^ a13 ^ a18 ^ a23;
+        let c4 = a4 ^ a9 ^ a14 ^ a19 ^ a24;
+
+        let d0 = c4 ^ c1.rotate_left(1);
+        let d1 = c0 ^ c2.rotate_left(1);
+        let d2 = c1 ^ c3.rotate_left(1);
+        let d3 = c2 ^ c4.rotate_left(1);
+        let d4 = c3 ^ c0.rotate_left(1);
+
+        a0 ^= d0; a5 ^= d0; a10 ^= d0; a15 ^= d0; a20 ^= d0;
+        a1 ^= d1; a6 ^= d1; a11 ^= d1; a16 ^= d1; a21 ^= d1;
+        a2 ^= d2; a7 ^= d2; a12 ^= d2; a17 ^= d2; a22 ^= d2;
+        a3 ^= d3; a8 ^= d3; a13 ^= d3; a18 ^= d3; a23 ^= d3;
+        a4 ^= d4; a9 ^= d4; a14 ^= d4; a19 ^= d4; a24 ^= d4;
+
+        // Rho + Pi (register-resident, compile-time rotate immediates)
+        let b00 = a0;
+        let b01 = a6.rotate_left(44);
+        let b02 = a12.rotate_left(43);
+        let b03 = a18.rotate_left(21);
+        let b04 = a24.rotate_left(14);
+        let b05 = a3.rotate_left(28);
+        let b06 = a9.rotate_left(20);
+        let b07 = a10.rotate_left(3);
+        let b08 = a16.rotate_left(45);
+        let b09 = a22.rotate_left(61);
+        let b10 = a1.rotate_left(1);
+        let b11 = a7.rotate_left(6);
+        let b12 = a13.rotate_left(25);
+        let b13 = a19.rotate_left(8);
+        let b14 = a20.rotate_left(18);
+        let b15 = a4.rotate_left(27);
+        let b16 = a5.rotate_left(36);
+        let b17 = a11.rotate_left(10);
+        let b18 = a17.rotate_left(15);
+        let b19 = a23.rotate_left(56);
+        let b20 = a2.rotate_left(62);
+        let b21 = a8.rotate_left(55);
+        let b22 = a14.rotate_left(39);
+        let b23 = a15.rotate_left(41);
+        let b24 = a21.rotate_left(2);
+
+        // Chi + Iota
+        a0 = (b00 ^ ((!b01) & b02)) ^ rc;
+        a1 = b01 ^ ((!b02) & b03);
+        a2 = b02 ^ ((!b03) & b04);
+        a3 = b03 ^ ((!b04) & b00);
+        a4 = b04 ^ ((!b00) & b01);
+
+        a5 = b05 ^ ((!b06) & b07);
+        a6 = b06 ^ ((!b07) & b08);
+        a7 = b07 ^ ((!b08) & b09);
+        a8 = b08 ^ ((!b09) & b05);
+        a9 = b09 ^ ((!b05) & b06);
+
+        a10 = b10 ^ ((!b11) & b12);
+        a11 = b11 ^ ((!b12) & b13);
+        a12 = b12 ^ ((!b13) & b14);
+        a13 = b13 ^ ((!b14) & b10);
+        a14 = b14 ^ ((!b10) & b11);
+
+        a15 = b15 ^ ((!b16) & b17);
+        a16 = b16 ^ ((!b17) & b18);
+        a17 = b17 ^ ((!b18) & b19);
+        a18 = b18 ^ ((!b19) & b15);
+        a19 = b19 ^ ((!b15) & b16);
+
+        a20 = b20 ^ ((!b21) & b22);
+        a21 = b21 ^ ((!b22) & b23);
+        a22 = b22 ^ ((!b23) & b24);
+        a23 = b23 ^ ((!b24) & b20);
+        a24 = b24 ^ ((!b20) & b21);
     }
+
+    *st = [
+        a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19,
+        a20, a21, a22, a23, a24,
+    ];
 }
 
 /// Streaming Keccak sponge for SHA3-256, SHA3-512, SHAKE128, and SHAKE256.
@@ -80,6 +128,7 @@ impl Sponge {
         Self::new(72, 0x06)
     }
 
+    #[inline]
     fn new(rate: usize, domain: u8) -> Self {
         Self {
             state: [0u64; 25],
@@ -91,6 +140,7 @@ impl Sponge {
         }
     }
 
+    #[inline]
     fn xor_block(&mut self) {
         let lanes = self.rate / 8;
         for i in 0..lanes {
@@ -100,6 +150,7 @@ impl Sponge {
         keccak_f1600(&mut self.state);
     }
 
+    #[inline]
     fn extract_block(&mut self) {
         let lanes = self.rate / 8;
         for i in 0..lanes {
@@ -107,6 +158,7 @@ impl Sponge {
         }
     }
 
+    #[inline]
     pub fn absorb(&mut self, mut data: &[u8]) {
         debug_assert!(!self.squeezing);
         while !data.is_empty() {
@@ -121,6 +173,7 @@ impl Sponge {
         }
     }
 
+    #[inline]
     pub fn finalize_absorb(&mut self) {
         if self.squeezing {
             return;
@@ -136,6 +189,7 @@ impl Sponge {
         self.squeezing = true;
     }
 
+    #[inline]
     pub fn squeeze(&mut self, mut out: &mut [u8]) {
         if !self.squeezing {
             self.finalize_absorb();
@@ -185,6 +239,83 @@ pub fn shake256_into(parts: &[&[u8]], out: &mut [u8]) {
 pub fn shake256_vec(parts: &[&[u8]], len: usize) -> Vec<u8> {
     let mut out = vec![0u8; len];
     shake256_into(parts, &mut out);
+    out
+}
+
+/// Direct-lane single-block SHAKE256 -> 16B for exact 64-byte inputs (16B + 32B + 16B: SLH-DSA F & PRF).
+#[inline]
+pub fn shake256_64_16(a: &[u8; 16], b: &[u8; 32], c: &[u8; 16]) -> [u8; 16] {
+    let mut state = [0u64; 25];
+    state[0] = u64::from_le_bytes(a[0..8].try_into().unwrap());
+    state[1] = u64::from_le_bytes(a[8..16].try_into().unwrap());
+    state[2] = u64::from_le_bytes(b[0..8].try_into().unwrap());
+    state[3] = u64::from_le_bytes(b[8..16].try_into().unwrap());
+    state[4] = u64::from_le_bytes(b[16..24].try_into().unwrap());
+    state[5] = u64::from_le_bytes(b[24..32].try_into().unwrap());
+    state[6] = u64::from_le_bytes(c[0..8].try_into().unwrap());
+    state[7] = u64::from_le_bytes(c[8..16].try_into().unwrap());
+    state[8] = 0x1F;
+    state[16] = 0x8000_0000_0000_0000;
+    keccak_f1600(&mut state);
+
+    let mut out = [0u8; 16];
+    out[0..8].copy_from_slice(&state[0].to_le_bytes());
+    out[8..16].copy_from_slice(&state[1].to_le_bytes());
+    out
+}
+
+/// Direct-lane single-block SHAKE256 -> 16B for exact 80-byte inputs (16B + 32B + 16B + 16B: SLH-DSA H).
+#[inline]
+pub fn shake256_80_16(a: &[u8; 16], b: &[u8; 32], c: &[u8; 16], d: &[u8; 16]) -> [u8; 16] {
+    let mut state = [0u64; 25];
+    state[0] = u64::from_le_bytes(a[0..8].try_into().unwrap());
+    state[1] = u64::from_le_bytes(a[8..16].try_into().unwrap());
+    state[2] = u64::from_le_bytes(b[0..8].try_into().unwrap());
+    state[3] = u64::from_le_bytes(b[8..16].try_into().unwrap());
+    state[4] = u64::from_le_bytes(b[16..24].try_into().unwrap());
+    state[5] = u64::from_le_bytes(b[24..32].try_into().unwrap());
+    state[6] = u64::from_le_bytes(c[0..8].try_into().unwrap());
+    state[7] = u64::from_le_bytes(c[8..16].try_into().unwrap());
+    state[8] = u64::from_le_bytes(d[0..8].try_into().unwrap());
+    state[9] = u64::from_le_bytes(d[8..16].try_into().unwrap());
+    state[10] = 0x1F;
+    state[16] = 0x8000_0000_0000_0000;
+    keccak_f1600(&mut state);
+
+    let mut out = [0u8; 16];
+    out[0..8].copy_from_slice(&state[0].to_le_bytes());
+    out[8..16].copy_from_slice(&state[1].to_le_bytes());
+    out
+}
+
+/// Fast single-block SHAKE256 -> 16-byte digest for short inputs (< 136 bytes).
+/// Avoids extracting the full 136-byte rate block when only 16 bytes are needed (SLH-DSA hot loop).
+#[inline]
+pub fn shake256_short_16(parts: &[&[u8]]) -> [u8; 16] {
+    let total: usize = parts.iter().map(|p| p.len()).sum();
+    if total >= 136 {
+        let mut out = [0u8; 16];
+        shake256_into(parts, &mut out);
+        return out;
+    }
+    let mut buf = [0u8; 136];
+    let mut pos = 0usize;
+    for p in parts {
+        buf[pos..pos + p.len()].copy_from_slice(p);
+        pos += p.len();
+    }
+    buf[pos] ^= 0x1F;
+    buf[135] ^= 0x80;
+
+    let mut state = [0u64; 25];
+    for i in 0..17 {
+        state[i] = u64::from_le_bytes(buf[i * 8..i * 8 + 8].try_into().unwrap());
+    }
+    keccak_f1600(&mut state);
+
+    let mut out = [0u8; 16];
+    out[0..8].copy_from_slice(&state[0].to_le_bytes());
+    out[8..16].copy_from_slice(&state[1].to_le_bytes());
     out
 }
 
@@ -270,13 +401,30 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
-pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+/// Constant-time equality mask: returns `0xff` if slices match, `0x00` otherwise.
+/// Uses pure bitwise arithmetic with `black_box` to avoid secret-dependent branches.
+#[inline]
+pub fn ct_eq_mask(a: &[u8], b: &[u8]) -> u8 {
     if a.len() != b.len() {
-        return false;
+        return 0x00;
     }
     let mut diff = 0u8;
     for (&x, &y) in a.iter().zip(b.iter()) {
         diff |= x ^ y;
     }
-    diff == 0
+    let diff = std::hint::black_box(diff);
+    ((diff as u16).wrapping_sub(1) >> 8) as u8
+}
+
+#[inline]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    ct_eq_mask(a, b) == 0xff
+}
+
+/// Safe best-effort secret scrubbing with optimization barrier and compiler fence.
+#[inline]
+pub fn zeroize_bytes(buf: &mut [u8]) {
+    buf.fill(0);
+    std::hint::black_box(buf);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }

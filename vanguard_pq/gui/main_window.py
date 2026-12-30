@@ -41,6 +41,8 @@ from vanguard_pq.exercises import (
     run_exercise_suite,
 )
 from vanguard_pq.exporters import (
+    atomic_write_bytes,
+    atomic_write_text,
     export_attack_navigator_layer,
     export_cyclonedx_cbom,
     export_executive_markdown,
@@ -84,6 +86,7 @@ class VanguardMainWindow(QMainWindow):
         self.last_interop: dict[str, Any] = {}
         self.last_bench: dict[str, Any] = {}
         self.sealed_bundle: bytes = b""
+        self._tamper_step: int = 0
         self.rule_checkboxes: dict[int, QCheckBox] = {}
         self.nav_buttons: list[QPushButton] = []
 
@@ -716,7 +719,9 @@ class VanguardMainWindow(QMainWindow):
         self._rebuild_rule_checkboxes(self.last_corr["rules"])
         self.heatmap.set_rules(self.last_corr["rules"])
         if self.last_corr["rules"]:
-            self._on_heatmap_rule_selected(self.last_corr["rules"][0])
+            sel_id = getattr(self.heatmap, "_selected_id", None)
+            chosen = next((r for r in self.last_corr["rules"] if r["id"] == sel_id), self.last_corr["rules"][0])
+            self._on_heatmap_rule_selected(chosen)
 
         recall_pct = self.last_corr["recall"] * 100.0
         lo_pct = self.last_corr["wilson_95_lo"] * 100.0
@@ -854,6 +859,7 @@ class VanguardMainWindow(QMainWindow):
         pt = self.txt_vault_plain.toPlainText().encode("utf-8")
         bundle, dt = self.engine.vault_seal(self.identity, aad, pt)
         self.sealed_bundle = bundle
+        self._tamper_step = 0
         self.lbl_vault_verdict.setStyleSheet(
             "background:rgba(16,185,129,0.14);border:1px solid #10b981;border-radius:8px;padding:10px 14px;"
             "font-family:'DejaVu Sans Mono',monospace;font-size:12px;font-weight:700;color:#34d399;"
@@ -905,7 +911,10 @@ class VanguardMainWindow(QMainWindow):
         if len(self.sealed_bundle) < 120:
             return
         mut = bytearray(self.sealed_bundle)
-        mut[64] ^= 0x01  # Flip 1 bit inside ML-KEM-768 ciphertext
+        # Advance byte offset monotonically so repeated clicks never un-flip a prior tamper bit
+        offset = 64 + (self._tamper_step % min(1000, len(mut) - 64))
+        self._tamper_step += 1
+        mut[offset] ^= 0x01
         self.sealed_bundle = bytes(mut)
         self.action_vault_open()
 
@@ -914,8 +923,11 @@ class VanguardMainWindow(QMainWindow):
             self.action_vault_seal()
         path, _ = QFileDialog.getSaveFileName(self, "Save Post-Quantum Evidence Bundle", "vanguard_evidence.vpq", "VPQ1 Bundles (*.vpq)")
         if path:
-            Path(path).write_bytes(self.sealed_bundle)
-            self.status_bar.showMessage(f"Saved sealed VPQ1 bundle ({len(self.sealed_bundle):,} B) -> {path}")
+            try:
+                atomic_write_bytes(Path(path), self.sealed_bundle, mode=0o600)
+                self.status_bar.showMessage(f"Saved sealed VPQ1 bundle ({len(self.sealed_bundle):,} B) -> {path}")
+            except OSError as exc:
+                QMessageBox.warning(self, "Save Failed", f"Could not write VPQ1 bundle:\n{exc}")
 
     def action_run_interop(self) -> None:
         self.last_interop = self.engine.run_openssl_bilateral_interop()
@@ -975,8 +987,11 @@ class VanguardMainWindow(QMainWindow):
         text, default_name = self._current_export_text()
         path, _ = QFileDialog.getSaveFileName(self, "Export Compliance Artifact", default_name)
         if path:
-            Path(path).write_text(text, encoding="utf-8")
-            self.status_bar.showMessage(f"Exported artifact ({len(text):,} B) -> {path}")
+            try:
+                atomic_write_text(Path(path), text)
+                self.status_bar.showMessage(f"Exported artifact ({len(text):,} B) -> {path}")
+            except OSError as exc:
+                QMessageBox.warning(self, "Export Failed", f"Could not write artifact:\n{exc}")
 
     def action_send_export_to_vault(self) -> None:
         text, name = self._current_export_text()

@@ -9,7 +9,7 @@
 //!   - IND-CCA2 Fujisaki-Okamoto transform with constant-time implicit rejection.
 
 use crate::aead::fill_os_random;
-use crate::keccak::{ct_eq, sha3_256, sha3_512, shake256_into, Sponge};
+use crate::keccak::{ct_eq, ct_eq_mask, sha3_256, sha3_512, shake256_into, zeroize_bytes, Sponge};
 
 pub const Q: i32 = 3329;
 pub const N: usize = 256;
@@ -51,10 +51,33 @@ const GAMMAS: [i32; 128] = [
 
 type Poly = [i32; N];
 
+/// Branchless constant-time Barrett reduction modulo q = 3329 (exact over all i32).
+/// Eliminates variable-time hardware division instructions (KyberSlash hardening).
 #[inline]
-fn mod_q(x: i32) -> i32 {
-    let r = x % Q;
-    if r < 0 { r + Q } else { r }
+pub(crate) fn mod_q(x: i32) -> i32 {
+    const BARRETT_V: i64 = 82_570_714; // floor(2^38 / 3329); remainder = 38
+    let x64 = x as i64;
+    let q_est = (x64 * BARRETT_V) >> 38;
+    let mut r = x64 - q_est * (Q as i64);
+    let neg_mask = r >> 63; // -1 if r < 0 else 0
+    r += (Q as i64) & neg_mask;
+    let ge_mask = ((Q as i64) - 1 - r) >> 63; // -1 if r >= Q else 0
+    r -= (Q as i64) & ge_mask;
+    r as i32
+}
+
+/// Branchless constant-time addition modulo q = 3329 for inputs a, b in [0, Q - 1].
+#[inline]
+fn add_q(a: i32, b: i32) -> i32 {
+    let d = a + b - Q;
+    d + (Q & (d >> 31))
+}
+
+/// Branchless constant-time subtraction modulo q = 3329 for inputs a, b in [0, Q - 1].
+#[inline]
+fn sub_q(a: i32, b: i32) -> i32 {
+    let d = a - b;
+    d + (Q & (d >> 31))
 }
 
 /// FIPS 203 Algorithm 9: NTT(f)
@@ -67,9 +90,9 @@ fn ntt(f: &mut Poly) {
             let zeta = ZETAS[i];
             i += 1;
             for j in start..start + len {
-                let t = (zeta * f[j + len]) % Q;
-                f[j + len] = mod_q(f[j] - t);
-                f[j] = mod_q(f[j] + t);
+                let t = mod_q(zeta * f[j + len]);
+                f[j + len] = sub_q(f[j], t);
+                f[j] = add_q(f[j], t);
             }
             start += 2 * len;
         }
@@ -88,7 +111,7 @@ fn intt(f: &mut Poly) {
             i = i.wrapping_sub(1);
             for j in start..start + len {
                 let t = f[j];
-                f[j] = mod_q(t + f[j + len]);
+                f[j] = add_q(t, f[j + len]);
                 f[j + len] = mod_q((f[j + len] - t) * zeta);
             }
             start += 2 * len;
@@ -119,7 +142,7 @@ fn multiply_ntts(f: &Poly, g: &Poly) -> Poly {
 fn poly_add(a: &Poly, b: &Poly) -> Poly {
     let mut out = [0i32; N];
     for i in 0..N {
-        out[i] = mod_q(a[i] + b[i]);
+        out[i] = add_q(a[i], b[i]);
     }
     out
 }
@@ -127,30 +150,39 @@ fn poly_add(a: &Poly, b: &Poly) -> Poly {
 fn poly_sub(a: &Poly, b: &Poly) -> Poly {
     let mut out = [0i32; N];
     for i in 0..N {
-        out[i] = mod_q(a[i] - b[i]);
+        out[i] = sub_q(a[i], b[i]);
     }
     out
 }
 
 /// FIPS 203 Algorithm 7: SampleNTT(rho || j || i)
+/// Squeezes full 168-byte SHAKE128 blocks (56 triples per squeeze) to avoid per-3-byte call overhead.
 fn sample_ntt(rho: &[u8; 32], col: u8, row: u8) -> Poly {
     let mut sp = Sponge::shake128();
     sp.absorb(rho);
     sp.absorb(&[col, row]);
     let mut a = [0i32; N];
     let mut j = 0usize;
-    let mut buf = [0u8; 3];
+    let mut block = [0u8; 168];
     while j < N {
-        sp.squeeze(&mut buf);
-        let d1 = (buf[0] as i32) + 256 * ((buf[1] as i32) & 0x0f);
-        let d2 = ((buf[1] as i32) >> 4) + 16 * (buf[2] as i32);
-        if d1 < Q {
-            a[j] = d1;
-            j += 1;
-        }
-        if d2 < Q && j < N {
-            a[j] = d2;
-            j += 1;
+        sp.squeeze(&mut block);
+        for tri in block.as_chunks::<3>().0 {
+            let d1 = (tri[0] as i32) + 256 * ((tri[1] as i32) & 0x0f);
+            let d2 = ((tri[1] as i32) >> 4) + 16 * (tri[2] as i32);
+            if d1 < Q {
+                a[j] = d1;
+                j += 1;
+                if j == N {
+                    break;
+                }
+            }
+            if d2 < Q {
+                a[j] = d2;
+                j += 1;
+                if j == N {
+                    break;
+                }
+            }
         }
     }
     a
@@ -173,12 +205,14 @@ fn sample_poly_cbd2(sigma: &[u8; 32], nonce: u8) -> Poly {
     f
 }
 
-/// Compress_d(x) = round((2^d / q) * x) mod 2^d
+/// Constant-time Compress_d(x) = round((2^d / q) * x) mod 2^d for d in {1, 4, 10}.
+/// Uses exact Barrett magic multiplication (zero division instructions — KyberSlash1/2 defense).
 #[inline]
-fn compress(x: i32, d: u32) -> u32 {
+pub(crate) fn compress(x: i32, d: u32) -> u32 {
+    const COMPRESS_M: u64 = 10_321_340; // ceil(2^35 / 3329)
     let xu = mod_q(x) as u64;
     let num = (xu << d) + (Q as u64 / 2);
-    ((num / (Q as u64)) & ((1u64 << d) - 1)) as u32
+    (((num * COMPRESS_M) >> 35) & ((1u64 << d) - 1)) as u32
 }
 
 /// Decompress_d(y) = round((q / 2^d) * y)
@@ -287,11 +321,12 @@ fn encode_msg(f: &Poly) -> [u8; 32] {
 }
 
 fn kpke_keygen(d: &[u8; 32]) -> ([u8; EK_BYTES], [u8; 1152]) {
-    let g = sha3_512(&[d, &[K as u8]]);
+    let mut g = sha3_512(&[d, &[K as u8]]);
     let mut rho = [0u8; 32];
     let mut sigma = [0u8; 32];
     rho.copy_from_slice(&g[0..32]);
     sigma.copy_from_slice(&g[32..64]);
+    zeroize_bytes(&mut g);
 
     let mut a_hat = [[[0i32; N]; K]; K];
     for (i, row) in a_hat.iter_mut().enumerate() {
@@ -313,6 +348,7 @@ fn kpke_keygen(d: &[u8; 32]) -> ([u8; EK_BYTES], [u8; 1152]) {
         ntt(e);
         nonce += 1;
     }
+    zeroize_bytes(&mut sigma);
 
     let mut t_hat = [[0i32; N]; K];
     for i in 0..K {
@@ -418,7 +454,7 @@ pub fn validate_ek(ek: &[u8; EK_BYTES]) -> bool {
     for i in 0..K {
         let poly = byte_decode_12(&ek[i * 384..(i + 1) * 384]);
         for &c in &poly {
-            if c >= Q {
+            if !(0..Q).contains(&c) {
                 return false;
             }
         }
@@ -426,15 +462,35 @@ pub fn validate_ek(ek: &[u8; EK_BYTES]) -> bool {
     true
 }
 
+/// FIPS 203 Section 7.3 Decapsulation Key Validation:
+/// verifies `dk_pke` coefficients < 3329, embedded `ek` modulus check, and `H(ek) == dk[2336..2368]`.
+pub fn validate_dk(dk: &[u8; DK_BYTES]) -> bool {
+    for i in 0..K {
+        let poly = byte_decode_12(&dk[i * 384..(i + 1) * 384]);
+        for &c in &poly {
+            if !(0..Q).contains(&c) {
+                return false;
+            }
+        }
+    }
+    let ek: &[u8; EK_BYTES] = dk[1152..2336].try_into().unwrap();
+    if !validate_ek(ek) {
+        return false;
+    }
+    let expected_h = sha3_256(&[ek]);
+    ct_eq(&expected_h, &dk[2336..2368])
+}
+
 /// FIPS 203 Algorithm 16: ML-KEM.KeyGen_internal(d, z)
 pub fn keygen_internal(d: &[u8; 32], z: &[u8; 32]) -> ([u8; EK_BYTES], [u8; DK_BYTES]) {
-    let (ek, dk_pke) = kpke_keygen(d);
+    let (ek, mut dk_pke) = kpke_keygen(d);
     let h_ek = sha3_256(&[&ek]);
     let mut dk = [0u8; DK_BYTES];
     dk[0..1152].copy_from_slice(&dk_pke);
     dk[1152..2336].copy_from_slice(&ek);
     dk[2336..2368].copy_from_slice(&h_ek);
     dk[2368..2400].copy_from_slice(z);
+    zeroize_bytes(&mut dk_pke);
     (ek, dk)
 }
 
@@ -444,7 +500,10 @@ pub fn keygen() -> Result<([u8; EK_BYTES], [u8; DK_BYTES]), &'static str> {
     let mut z = [0u8; 32];
     fill_os_random(&mut d)?;
     fill_os_random(&mut z)?;
-    Ok(keygen_internal(&d, &z))
+    let pair = keygen_internal(&d, &z);
+    zeroize_bytes(&mut d);
+    zeroize_bytes(&mut z);
+    Ok(pair)
 }
 
 /// FIPS 203 Algorithm 17: ML-KEM.Encaps_internal(ek, m)
@@ -453,12 +512,14 @@ pub fn encaps_internal(ek: &[u8; EK_BYTES], m: &[u8; 32]) -> Result<([u8; CT_BYT
         return Err("invalid ML-KEM-768 encapsulation key (coeff >= 3329)");
     }
     let h_ek = sha3_256(&[ek]);
-    let g = sha3_512(&[m, &h_ek]);
+    let mut g = sha3_512(&[m, &h_ek]);
     let mut ss = [0u8; SS_BYTES];
     let mut r = [0u8; 32];
     ss.copy_from_slice(&g[0..32]);
     r.copy_from_slice(&g[32..64]);
     let ct = kpke_encrypt(ek, m, &r);
+    zeroize_bytes(&mut g);
+    zeroize_bytes(&mut r);
     Ok((ct, ss))
 }
 
@@ -466,18 +527,20 @@ pub fn encaps_internal(ek: &[u8; EK_BYTES], m: &[u8; 32]) -> Result<([u8; CT_BYT
 pub fn encaps(ek: &[u8; EK_BYTES]) -> Result<([u8; CT_BYTES], [u8; SS_BYTES]), &'static str> {
     let mut m = [0u8; 32];
     fill_os_random(&mut m)?;
-    encaps_internal(ek, &m)
+    let res = encaps_internal(ek, &m);
+    zeroize_bytes(&mut m);
+    res
 }
 
-/// FIPS 203 Algorithm 18 / 21: ML-KEM.Decaps(dk, c) with constant-time implicit rejection.
+/// FIPS 203 Algorithm 18 / 21: ML-KEM.Decaps(dk, c) with branchless constant-time implicit rejection.
 pub fn decaps(dk: &[u8; DK_BYTES], ct: &[u8; CT_BYTES]) -> [u8; SS_BYTES] {
     let dk_pke = &dk[0..1152];
     let ek: &[u8; EK_BYTES] = dk[1152..2336].try_into().unwrap();
     let h_ek = &dk[2336..2368];
     let z = &dk[2368..2400];
 
-    let m_prime = kpke_decrypt(dk_pke, ct);
-    let g = sha3_512(&[&m_prime, h_ek]);
+    let mut m_prime = kpke_decrypt(dk_pke, ct);
+    let mut g = sha3_512(&[&m_prime, h_ek]);
     let mut k_prime = [0u8; SS_BYTES];
     let mut r_prime = [0u8; 32];
     k_prime.copy_from_slice(&g[0..32]);
@@ -487,13 +550,18 @@ pub fn decaps(dk: &[u8; DK_BYTES], ct: &[u8; CT_BYTES]) -> [u8; SS_BYTES] {
     shake256_into(&[z, ct], &mut k_bar);
 
     let ct_prime = kpke_encrypt(ek, &m_prime, &r_prime);
-    let ok = ct_eq(ct, &ct_prime);
-    let mask = if ok { 0xffu8 } else { 0x00u8 };
+    let mask = ct_eq_mask(ct, &ct_prime);
 
     let mut ss = [0u8; SS_BYTES];
     for i in 0..SS_BYTES {
         ss[i] = (k_prime[i] & mask) | (k_bar[i] & !mask);
     }
+
+    zeroize_bytes(&mut m_prime);
+    zeroize_bytes(&mut g);
+    zeroize_bytes(&mut k_prime);
+    zeroize_bytes(&mut r_prime);
+    zeroize_bytes(&mut k_bar);
     ss
 }
 

@@ -157,8 +157,21 @@ RULE_REMEDIATION: dict[str, str] = {
 }
 
 
+_VALID_CAMPAIGN_IDS: frozenset[str] = frozenset(c.id for c in CAMPAIGNS)
+
+
+def _select_campaigns(campaign_ids: list[str] | None = None) -> list[ExerciseCampaign]:
+    if campaign_ids is None:
+        return list(CAMPAIGNS)
+    unknown = [cid for cid in campaign_ids if cid not in _VALID_CAMPAIGN_IDS]
+    if unknown:
+        raise ValueError(f"Unknown exercise campaign IDs: {', '.join(unknown)}")
+    wanted = set(campaign_ids)
+    return [c for c in CAMPAIGNS if c.id in wanted]
+
+
 def build_tsv_from_campaigns(campaign_ids: list[str] | None = None) -> str:
-    selected = [c for c in CAMPAIGNS if not campaign_ids or c.id in campaign_ids]
+    selected = _select_campaigns(campaign_ids)
     lines: list[str] = []
     for camp in selected:
         for ev in camp.events:
@@ -171,9 +184,10 @@ def run_exercise_suite(
     campaign_ids: list[str] | None = None,
     enabled_mask: int = 0x3FFFF,
 ) -> dict[str, Any]:
-    tsv = build_tsv_from_campaigns(campaign_ids)
+    selected = _select_campaigns(campaign_ids)
+    tsv = "\n".join("\t".join(str(x) for x in ev) for camp in selected for ev in camp.events)
     res = engine.correlate_tsv(tsv, enabled_mask=enabled_mask)
-    res["selected_campaigns"] = [c.id for c in CAMPAIGNS if not campaign_ids or c.id in campaign_ids]
+    res["selected_campaigns"] = [c.id for c in selected]
     return res
 
 

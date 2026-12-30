@@ -110,4 +110,179 @@ mod tests {
         let (lo, hi) = wilson_95_ci(18, 18);
         assert!(lo > 0.80 && hi <= 1.0);
     }
+
+    #[test]
+    fn test_mlkem_constant_time_barrett_and_compress_exhaustive() {
+        for d in [1u32, 4, 10] {
+            let mask = (1u64 << d) - 1;
+            for x in 0..mlkem768::Q {
+                let expected = (((((x as u64) << d) + (mlkem768::Q as u64 / 2)) / (mlkem768::Q as u64)) & mask) as u32;
+                assert_eq!(mlkem768::compress(x, d), expected, "compress mismatch x={x} d={d}");
+            }
+        }
+        for x in [
+            i32::MIN,
+            i32::MIN + 1,
+            -22_151_168,
+            -11_075_584,
+            -3330,
+            -3329,
+            -3328,
+            -1,
+            0,
+            1,
+            3328,
+            3329,
+            3330,
+            11_075_584,
+            22_151_168,
+            i32::MAX - 1,
+            i32::MAX,
+        ] {
+            let expected = x.rem_euclid(mlkem768::Q);
+            assert_eq!(mlkem768::mod_q(x), expected, "mod_q mismatch x={x}");
+        }
+    }
+
+    #[test]
+    fn test_mlkem_validate_dk_and_ct_eq_mask() {
+        use crate::keccak::{ct_eq_mask, shake256_into, shake256_short_16};
+
+        assert_eq!(ct_eq_mask(b"abc", b"abc"), 0xff);
+        assert_eq!(ct_eq_mask(b"abc", b"abd"), 0x00);
+        assert_eq!(ct_eq_mask(b"abc", b"ab"), 0x00);
+
+        // Verify shake256_short_16 matches shake256_into across all lengths 0..=150
+        for len in 0..=150usize {
+            let data: Vec<u8> = (0..len).map(|i| (i.wrapping_mul(37) ^ 0x5a) as u8).collect();
+            let split = len / 2;
+            let fast = shake256_short_16(&[&data[..split], &data[split..]]);
+            let mut ref_out = [0u8; 16];
+            shake256_into(&[&data[..split], &data[split..]], &mut ref_out);
+            assert_eq!(fast, ref_out, "shake256_short_16 mismatch at len={len}");
+        }
+
+        let (_ek, dk) = mlkem768::keygen_internal(&[0x31; 32], &[0x32; 32]);
+        assert!(mlkem768::validate_dk(&dk));
+
+        let mut bad_h = dk;
+        bad_h[2336] ^= 0x01;
+        assert!(!mlkem768::validate_dk(&bad_h));
+
+        let mut bad_ek_in_dk = dk;
+        bad_ek_in_dk[1152] = 0xff;
+        bad_ek_in_dk[1153] = 0x0f;
+        assert!(!mlkem768::validate_dk(&bad_ek_in_dk));
+
+        let mut bad_dk_pke = dk;
+        bad_dk_pke[0] = 0xff;
+        bad_dk_pke[1] = 0x0f;
+        assert!(!mlkem768::validate_dk(&bad_dk_pke));
+    }
+
+    #[test]
+    fn test_aead_streaming_edge_lengths_and_vault_hardening() {
+        let key = [0x42u8; 32];
+        let nonce = [0x24u8; 12];
+        for &aad_len in &[0usize, 1, 15, 16, 17, 31, 32] {
+            for &pt_len in &[0usize, 1, 15, 16, 17, 63, 64, 65] {
+                let aad: Vec<u8> = (0..aad_len).map(|i| i as u8).collect();
+                let pt: Vec<u8> = (0..pt_len).map(|i| (i ^ 0xa5) as u8).collect();
+                let (ct, tag) = aead_seal(&key, &nonce, &aad, &pt);
+                let dec = aead_open(&key, &nonce, &aad, &ct, &tag).unwrap();
+                assert_eq!(dec, pt);
+            }
+        }
+
+        // Empty plaintext and empty AAD vault roundtrip + flags/dk rejection
+        let (ek, dk) = mlkem768::keygen_internal(&[0x55; 32], &[0x66; 32]);
+        let (pk, sk) = slhdsa::derive_keypair_from_seed(b"vault-edge");
+        let bundle = seal_evidence(&ek, &sk, b"", b"").unwrap();
+        let dec = open_evidence(&dk, &pk, b"", &bundle).unwrap();
+        assert!(dec.is_empty());
+
+        let mut bad_flags = bundle.clone();
+        bad_flags[6] = 0x00;
+        assert_eq!(
+            open_evidence(&dk, &pk, b"", &bad_flags).unwrap_err(),
+            "unsupported VPQ1 algorithm flags"
+        );
+
+        let mut bad_dk = dk;
+        bad_dk[2336] ^= 0x80;
+        assert!(open_evidence(&bad_dk, &pk, b"", &bundle).is_err());
+    }
+
+    #[test]
+    fn test_correlator_rfc8259_control_chars_and_tsv_edge_cases() {
+        // Control chars (\x00, \x08, \x0c, \x1b), empty leading ts_ms tab, and embedded tab in message
+        let tsv = "\tCRYPTO_TLS\tPre_Classical_TLS_HNDL_Post\t1\t1\tact\x08or\x1b[31m\tmsg\x00with\x0ctab\there\n";
+        let json = correlate_tsv(tsv, 0x3ffff);
+        assert!(json.contains("\"tp\":1"), "json={json}");
+        assert!(!json.contains('\x00'));
+        assert!(!json.contains('\x08'));
+        assert!(!json.contains('\x0c'));
+        assert!(!json.contains('\x1b'));
+        assert!(json.contains("\\u0000"));
+        assert!(json.contains("\\u001b"));
+        assert!(json.contains("\\b"));
+        assert!(json.contains("\\f"));
+        assert!(json.contains("tab\\there"));
+    }
+
+    #[test]
+    fn test_ffi_null_pointer_safety() {
+        use std::ptr::{null, null_mut};
+        assert_eq!(crate::ffi::vpq_mlkem768_keygen(null_mut(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_mlkem768_encaps(null(), null_mut(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_mlkem768_decaps(null(), null(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_slhdsa_keygen(null_mut(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_slhdsa_sign(null(), null(), 0, null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_slhdsa_verify(null(), null(), 0, null()), 0);
+        assert_eq!(
+            crate::ffi::vpq_vault_seal(null(), null(), null(), 0, null(), 0, null_mut(), null_mut()),
+            -1
+        );
+        assert_eq!(
+            crate::ffi::vpq_vault_open(null(), null(), null(), 0, null(), 0, null_mut(), null_mut()),
+            -1
+        );
+        assert_eq!(crate::ffi::vpq_correlate_json(null(), 5, 0x3ffff, null_mut(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_bench_json(null_mut(), null_mut()), -1);
+        assert_eq!(crate::ffi::vpq_self_audit_json(null_mut(), null_mut()), -1);
+        // Zero-length NULL input to correlator is handled safely
+        let mut out_ptr = null_mut();
+        let mut out_len = 0usize;
+        assert_eq!(crate::ffi::vpq_correlate_json(null(), 0, 0x3ffff, &mut out_ptr, &mut out_len), 0);
+        assert!(!out_ptr.is_null() && out_len > 0);
+        crate::ffi::vpq_free_buf(out_ptr, out_len);
+    }
+
+    #[test]
+    fn test_pass2_direct_lane_shake_and_fail_closed_correlator_metrics() {
+        use crate::keccak::{shake256_64_16, shake256_80_16, shake256_into};
+
+        let a = [0x11u8; 16];
+        let b = [0x22u8; 32];
+        let c = [0x33u8; 16];
+        let d = [0x44u8; 16];
+
+        let mut ref64 = [0u8; 16];
+        shake256_into(&[&a, &b, &c], &mut ref64);
+        assert_eq!(shake256_64_16(&a, &b, &c), ref64);
+
+        let mut ref80 = [0u8; 16];
+        shake256_into(&[&a, &b, &c, &d], &mut ref80);
+        assert_eq!(shake256_80_16(&a, &b, &c, &d), ref80);
+
+        // Fail-closed correlator on empty stream and all-disabled mask
+        let empty_json = correlate_tsv("", 0x3ffff);
+        assert!(empty_json.contains("\"precision\":0.0000"), "empty_json={empty_json}");
+        assert!(empty_json.contains("\"recall\":0.0000"), "empty_json={empty_json}");
+        assert!(empty_json.contains("\"f1\":0.0000"), "empty_json={empty_json}");
+
+        // wilson_95_ci clamps successes > total (never emits NaN)
+        let (lo, hi) = wilson_95_ci(25, 18);
+        assert!(lo.is_finite() && hi.is_finite() && lo <= hi && hi <= 1.0);
+    }
 }

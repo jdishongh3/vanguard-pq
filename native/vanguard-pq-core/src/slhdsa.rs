@@ -8,7 +8,7 @@
 //!   - Security: 128-bit post-quantum stateless hash-based signature (zero lattice assumptions!).
 
 use crate::aead::fill_os_random;
-use crate::keccak::{ct_eq, shake256_into, shake256_vec};
+use crate::keccak::{ct_eq, shake256_64_16, shake256_80_16, shake256_vec, zeroize_bytes, Sponge};
 
 pub const N: usize = 16;
 pub const H_TOTAL: usize = 66;
@@ -100,45 +100,64 @@ impl Adrs {
 
 #[inline]
 fn f_hash(pk_seed: &[u8; N], adrs: &Adrs, m1: &[u8; N]) -> [u8; N] {
-    let mut out = [0u8; N];
-    shake256_into(&[pk_seed, &adrs.0, m1], &mut out);
-    out
+    shake256_64_16(pk_seed, &adrs.0, m1)
 }
 
 #[inline]
 fn h_hash(pk_seed: &[u8; N], adrs: &Adrs, left: &[u8; N], right: &[u8; N]) -> [u8; N] {
-    let mut out = [0u8; N];
-    shake256_into(&[pk_seed, &adrs.0, left, right], &mut out);
-    out
+    shake256_80_16(pk_seed, &adrs.0, left, right)
 }
 
 #[inline]
 fn t_l_hash(pk_seed: &[u8; N], adrs: &Adrs, parts: &[[u8; N]]) -> [u8; N] {
-    let mut flat = Vec::with_capacity(parts.len() * N);
+    let mut sp = Sponge::shake256();
+    sp.absorb(pk_seed);
+    sp.absorb(&adrs.0);
     for p in parts {
-        flat.extend_from_slice(p);
+        sp.absorb(p);
     }
     let mut out = [0u8; N];
-    shake256_into(&[pk_seed, &adrs.0, &flat], &mut out);
+    sp.squeeze(&mut out);
     out
 }
 
 #[inline]
 fn prf(pk_seed: &[u8; N], sk_seed: &[u8; N], adrs: &Adrs) -> [u8; N] {
+    shake256_64_16(pk_seed, &adrs.0, sk_seed)
+}
+
+fn prf_msg_parts(sk_prf: &[u8; N], opt_rand: &[u8; N], ctx: &[u8], msg_parts: &[&[u8]]) -> [u8; N] {
+    let mut sp = Sponge::shake256();
+    sp.absorb(sk_prf);
+    sp.absorb(opt_rand);
+    sp.absorb(&[0x00, ctx.len() as u8]);
+    sp.absorb(ctx);
+    for part in msg_parts {
+        sp.absorb(part);
+    }
     let mut out = [0u8; N];
-    shake256_into(&[pk_seed, &adrs.0, sk_seed], &mut out);
+    sp.squeeze(&mut out);
     out
 }
 
-fn prf_msg(sk_prf: &[u8; N], opt_rand: &[u8; N], m_prime: &[u8]) -> [u8; N] {
-    let mut out = [0u8; N];
-    shake256_into(&[sk_prf, opt_rand, m_prime], &mut out);
-    out
-}
-
-fn h_msg(r: &[u8; N], pk_seed: &[u8; N], pk_root: &[u8; N], m_prime: &[u8]) -> [u8; M_DIGEST] {
+fn h_msg_parts(
+    r: &[u8; N],
+    pk_seed: &[u8; N],
+    pk_root: &[u8; N],
+    ctx: &[u8],
+    msg_parts: &[&[u8]],
+) -> [u8; M_DIGEST] {
+    let mut sp = Sponge::shake256();
+    sp.absorb(r);
+    sp.absorb(pk_seed);
+    sp.absorb(pk_root);
+    sp.absorb(&[0x00, ctx.len() as u8]);
+    sp.absorb(ctx);
+    for part in msg_parts {
+        sp.absorb(part);
+    }
     let mut out = [0u8; M_DIGEST];
-    shake256_into(&[r, pk_seed, pk_root, m_prime], &mut out);
+    sp.squeeze(&mut out);
     out
 }
 
@@ -387,18 +406,6 @@ fn fors_pk_from_sig(sig_fors: &[u8], md: &[u8], pk_seed: &[u8; N], adrs: &Adrs) 
 // FIPS 205 Section 9 & 10: SLH-DSA-SHAKE-128f Pure-Mode API
 // =============================================================================
 
-fn build_pure_m_prime(msg: &[u8], ctx: &[u8]) -> Result<Vec<u8>, &'static str> {
-    if ctx.len() > 255 {
-        return Err("SLH-DSA context exceeds 255 bytes");
-    }
-    let mut m_prime = Vec::with_capacity(2 + ctx.len() + msg.len());
-    m_prime.push(0x00); // Pure SLH-DSA domain separator
-    m_prime.push(ctx.len() as u8);
-    m_prime.extend_from_slice(ctx);
-    m_prime.extend_from_slice(msg);
-    Ok(m_prime)
-}
-
 /// FIPS 205 Algorithm 18: slh_keygen_internal(SK.seed, SK.prf, PK.seed)
 pub fn keygen_internal(
     sk_seed: &[u8; N],
@@ -425,10 +432,14 @@ pub fn keygen_internal(
 pub fn keygen() -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), &'static str> {
     let mut seed_buf = [0u8; 3 * N];
     fill_os_random(&mut seed_buf)?;
-    let sk_seed: &[u8; N] = seed_buf[0..N].try_into().unwrap();
-    let sk_prf: &[u8; N] = seed_buf[N..2 * N].try_into().unwrap();
-    let pk_seed: &[u8; N] = seed_buf[2 * N..3 * N].try_into().unwrap();
-    Ok(keygen_internal(sk_seed, sk_prf, pk_seed))
+    let pair = {
+        let sk_seed: &[u8; N] = seed_buf[0..N].try_into().unwrap();
+        let sk_prf: &[u8; N] = seed_buf[N..2 * N].try_into().unwrap();
+        let pk_seed: &[u8; N] = seed_buf[2 * N..3 * N].try_into().unwrap();
+        keygen_internal(sk_seed, sk_prf, pk_seed)
+    };
+    zeroize_bytes(&mut seed_buf);
+    Ok(pair)
 }
 
 fn split_digest(digest: &[u8; M_DIGEST]) -> (&[u8], u64, u32) {
@@ -442,21 +453,29 @@ fn split_digest(digest: &[u8; M_DIGEST]) -> (&[u8], u64, u32) {
     (md, idx_tree, idx_leaf)
 }
 
-/// FIPS 205 Algorithm 19 + 22: Pure-Mode SLH-DSA-SHAKE-128f Sign.
-pub fn sign(sk: &[u8; SK_BYTES], msg: &[u8], ctx: &[u8], deterministic: bool) -> Result<Vec<u8>, &'static str> {
+/// Streaming zero-copy Pure-Mode SLH-DSA-SHAKE-128f Sign over multipart message slices.
+pub(crate) fn sign_parts(
+    sk: &[u8; SK_BYTES],
+    msg_parts: &[&[u8]],
+    ctx: &[u8],
+    deterministic: bool,
+) -> Result<Vec<u8>, &'static str> {
+    if ctx.len() > 255 {
+        return Err("SLH-DSA context exceeds 255 bytes");
+    }
     let sk_seed: &[u8; N] = sk[0..N].try_into().unwrap();
     let sk_prf: &[u8; N] = sk[N..2 * N].try_into().unwrap();
     let pk_seed: &[u8; N] = sk[2 * N..3 * N].try_into().unwrap();
     let pk_root: &[u8; N] = sk[3 * N..4 * N].try_into().unwrap();
 
-    let m_prime = build_pure_m_prime(msg, ctx)?;
     let mut opt_rand = *pk_seed;
     if !deterministic {
         fill_os_random(&mut opt_rand)?;
     }
 
-    let r = prf_msg(sk_prf, &opt_rand, &m_prime);
-    let digest = h_msg(&r, pk_seed, pk_root, &m_prime);
+    let r = prf_msg_parts(sk_prf, &opt_rand, ctx, msg_parts);
+    zeroize_bytes(&mut opt_rand);
+    let digest = h_msg_parts(&r, pk_seed, pk_root, ctx, msg_parts);
     let (md, mut idx_tree, mut idx_leaf) = split_digest(&digest);
 
     let mut sig = Vec::with_capacity(SIG_BYTES);
@@ -494,19 +513,21 @@ pub fn sign(sk: &[u8; SK_BYTES], msg: &[u8], ctx: &[u8], deterministic: bool) ->
     Ok(sig)
 }
 
-/// FIPS 205 Algorithm 20 + 24: Pure-Mode SLH-DSA-SHAKE-128f Verify.
-pub fn verify(pk: &[u8; PK_BYTES], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    if sig.len() != SIG_BYTES {
+/// FIPS 205 Algorithm 19 + 22: Pure-Mode SLH-DSA-SHAKE-128f Sign.
+pub fn sign(sk: &[u8; SK_BYTES], msg: &[u8], ctx: &[u8], deterministic: bool) -> Result<Vec<u8>, &'static str> {
+    sign_parts(sk, &[msg], ctx, deterministic)
+}
+
+/// Streaming zero-copy Pure-Mode SLH-DSA-SHAKE-128f Verify over multipart message slices.
+pub(crate) fn verify_parts(pk: &[u8; PK_BYTES], msg_parts: &[&[u8]], ctx: &[u8], sig: &[u8]) -> bool {
+    if sig.len() != SIG_BYTES || ctx.len() > 255 {
         return false;
     }
-    let Ok(m_prime) = build_pure_m_prime(msg, ctx) else {
-        return false;
-    };
     let pk_seed: &[u8; N] = pk[0..N].try_into().unwrap();
     let pk_root: &[u8; N] = pk[N..2 * N].try_into().unwrap();
     let r: &[u8; N] = sig[0..N].try_into().unwrap();
 
-    let digest = h_msg(r, pk_seed, pk_root, &m_prime);
+    let digest = h_msg_parts(r, pk_seed, pk_root, ctx, msg_parts);
     let (md, mut idx_tree, mut idx_leaf) = split_digest(&digest);
 
     let fors_len = K_FORS * (1 + A) * N;
@@ -542,6 +563,11 @@ pub fn verify(pk: &[u8; PK_BYTES], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     }
 
     ct_eq(&node, pk_root)
+}
+
+/// FIPS 205 Algorithm 20 + 24: Pure-Mode SLH-DSA-SHAKE-128f Verify.
+pub fn verify(pk: &[u8; PK_BYTES], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    verify_parts(pk, &[msg], ctx, sig)
 }
 
 pub fn pk_to_spki_der(pk: &[u8; PK_BYTES]) -> Vec<u8> {
